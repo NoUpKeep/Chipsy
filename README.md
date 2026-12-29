@@ -1,7 +1,9 @@
 
+![enter image description here](https://raw.githubusercontent.com/NoUpKeep/Chipsy/refs/heads/main/art/chipsystudio-7.png?token=GHSAT0AAAAAAERC3WSK7CZ5R335LXEOJC6W2ZT44EQ)
+
 # Chipsy User Guide
 
-29 Dec 2026 · @Colin
+29 Dec 2026 · @NoUpKeep
 
 ![Language](https://img.shields.io/badge/language-QB64--PE-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
