@@ -1,6 +1,4 @@
 
-![enter image description here](https://raw.githubusercontent.com/NoUpKeep/Chipsy/refs/heads/main/art/chipsystudio-7.png?token=GHSAT0AAAAAAERC3WSK7CZ5R335LXEOJC6W2ZT44EQ)
-
 # Chipsy User Guide
 
 29 Dec 2026 · @NoUpKeep
@@ -9,11 +7,9 @@
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-
-
 ## What Chipsy is
 
-Chipsy is a little fantasy console for Bitsy-style games: a 128 x 128 screen, three colours per room, 8 x 8 tiles and sprites, one-voice beeps and a built-in dialogue box. You make games for it in three QB64 PE programs.
+Chipsy is a little fantasy console for Bitsy-style games: a 128 x 128 screen, three colours per room, 8 x 8 tiles and sprites, one-voice beeps with a little music chip and a built-in dialogue box. You make games for it in three QB64 PE programs.
 
 | Program | What it’s for |
 | --- | --- |
@@ -67,11 +63,13 @@ A room holds up to 24 objects, and a game up to 64 items and locks in all. Each 
 
 | Type | Badge | When the player walks into it | Settings |
 | --- | --- | --- | --- |
-| Character | blue C | Says its dialogue; it blocks the way. | Dialogue |
+| Character | blue C | Says its dialogue, or its After words once the player has enough items; it blocks the way. | Before and After dialogue, Items needed, Counts |
 | Item | yellow I | Picked up: the item count goes up by 1, then its message shows. | Message (optional) |
 | Exit | green E | Takes the player to another room. | To room, arrive at x and y |
-| Lock | red L | Blocks the way until the player holds enough items, then vanishes for good. | Items needed, locked message |
+| Lock | red L | Blocks the way until the player holds enough items, then vanishes for good. | Items needed, Counts, locked message |
 | Ending | pink E | Shows its dialogue, then the THE END text, then the game starts again. | Dialogue |
+
+Every object also has a **Sound** (see Sounds below).
 
 - The letter in the corner of each object’s square is its type, so a key left as a Character stands out.
 - New objects start as the type you chose last. A new lock asks for one more item than the last lock you set.
@@ -81,7 +79,7 @@ A room holds up to 24 objects, and a game up to 64 items and locks in all. Each 
 
 ### Items and gates
 
-The item count is one running total for the whole game. It does not reset in each room, and locks don’t use items up. So a gate’s **Items needed** should be the total the player can have collected by the time they reach it.
+The item count is one running total for the whole game. It does not reset in each room, and locks don’t use items up. So, unless its \*\*Counts\*\* setting picks one kind of item, a gate’s **Items needed** should be the total the player can have collected by the time they reach it.
 
 The gate helper works this out for you. Select a Lock and, under Items needed, the studio plays through your rooms by the engine’s rules without going through that gate, and reports:
 
@@ -89,6 +87,39 @@ The gate helper works this out for you. Select a Lock and, under Items needed, t
 - **More than needed:** both numbers, with a **Use N** button to make the gate need all of them.
 - **Red:** fewer items can be collected than the gate needs, so it can never open. **Use N** fixes it.
 - **Can’t reach:** the player can’t get to this gate at all yet.
+
+### Item kinds
+
+An item’s kind is its sprite, so apples count as apples and keys as keys. A Lock’s **Counts** setting chooses what it counts:
+
+- **Any item:** the running total of everything collected (the default).
+- **Sprite N:** only items drawn with that sprite, shown beside the setting. With an apple sprite, Items needed 5 means 5 apples, whatever else the player carries.
+
+The gate helper counts by kind too.
+
+### Sounds
+
+Each object’s **Sound** plays when it does its thing: a character talks, an item is picked up, an exit is used, an ending is reached or a gate opens. Changing the setting plays the sound, and **Test** plays it again.
+
+- **Default:** the engine’s usual sounds. Items ding, exits beep, gates boop when they open; characters and endings are silent.
+- **None**, **Ding**, **Chime**, **Blip**, **Bloop**, **Boop**, **Low hum**, **Buzz** or **Long note**.
+
+### Walking off the edge
+
+Under the room list, **North**, **South**, **West** and **East** choose which room each edge of this room leads to. Click for the next room, right-click to go back. Setting one edge also sets the way back in the other room, if that edge is still unset.
+
+Leave a gap in the wall on that edge. The player walks through it and arrives on the opposite edge of the next room, in the same row or column. A wall or object on the arrival square stops them.
+
+The room shows where each edge leads, such as E > room 1. The label turns orange if walking off can’t work:
+
+- **no gap in the wall:** that edge is solid all along.
+- **gap is walled off there:** every gap lands on a wall or object in the next room. Open the matching square there.
+
+The gate helper follows edges as well as exits.
+
+### Characters that change
+
+A Character has two dialogues. **Before** is what it says at first; with no After words, it always says this. Click **After** to set **Items needed** and **Counts** (as on a gate) and write what it says once the player has them. While on Before, a green note shows when a character has After words.
 
 ## ChipsyStudio: the Game tab, playing and saving
 
@@ -110,7 +141,21 @@ Press **> Play** or F5 to play-test from the start. Arrows or WASD walk one squa
 | Export ROM | Ctrl+E | Saves the game as a .csy ROM for ChipsyPlayer or ChipsyForge. |
 | Export src |  | Saves the engine plus your game’s data as .c8y assembly, to study or change in ChipsyForge. |
 
-Projects saved before animation was added open as they were, with nothing animated.
+Older projects open as they were: nothing animated, default sounds, no edges, every gate counting any item, no After words and no tunes.
+
+### Tunes
+
+The right of the Game tab holds a **Title tune**, which plays under the title, and an **Ending tune**, which starts at the Ending and carries on under its words and THE END. Type the notes into each box. Under it the studio shows the number of notes and how long the tune lasts, with **Play** to hear it, or names the first word it can’t read.
+
+| You type | Means |
+| --- | --- |
+| `C4` | A note: letter A to G, then octave 1 to 6. C4 is middle C; with no octave it’s octave 4. |
+| `F#4`, `Bb3` | Sharp (`#`) or flat (`b`) |
+| `R` | A rest |
+| `C4-2`, `R-4` | 2 or 4 beats long (up to 16) |
+| `E4/2`, `G4/4` | Half or quarter of a beat |
+
+For example: `C4 E4 G4 C5-2 R G4 C5-4`. Spaces or commas separate the notes, and each tune can have up to 64. **Tempo** sets how long a beat lasts, from 4 to 60 frames (60 frames is a second); 12 is the default.
 
 ## ChipsyPlayer: sharing your games
 
@@ -129,6 +174,8 @@ ChipsyPlayer turns a finished game into a program anyone can run. There are two 
 | Esc | Quit |
 
 The window is 640 x 640, five times the console’s size. If a game hits a fault, the player stops it and F2 starts it again.
+
+A player exported before tunes were added doesn’t know the TUNE instruction, so export the game again to hear its tunes.
 
 ## ChipsyForge and the console
 
@@ -156,6 +203,7 @@ ChipsyForge is for writing Chipsy programs in assembly: a source editor, an asse
 - **Buttons:** 0 up, 1 down, 2 left, 3 right, 4 A, 5 B.
 - **Sound:** TONE sets the pitch (55 x 2^(Vx/12) Hz); it beeps while ST is above 0.
 - **Dialogue:** SAY shows the 0-terminated text at I in a box, 14 letters by 3 lines a page, `|` for a new line, and waits for A or B.
+- **Music chip:** TUNE plays the note list at I in the background, a note per pitch and length pair, even while a dialogue box waits. It drives the same beeper as TONE and ST; each note sounds for its frames less one, so repeated notes are heard.
 
 ### Assembly
 
@@ -179,19 +227,35 @@ The syntax follows the Cowgod CHIP-8 style: `label:`, `NAME EQU value` (or `=`),
 | `SKP Vx`, `SKNP Vx` | Skip if button Vx is held, or not |
 | `DRAW Vx, Vy, c`, `SPRT Vx, Vy, c`, `PSET Vx, Vy, c` | Draw the 8 x 8 picture at I solid, or with see-through 0 bits; set one pixel |
 | `CLS`, `CLS c`, `PAL`, `VSYNC`, `SAY` | Clear the screen; load colours from I; end the frame; show text at I |
+| `TUNE` | Play the notes at I in the background: pitch, frames pairs (pitch as for TONE; 254 = rest, 255 = end). A list starting with 255 stops the music. |
 
 ### The Chipsy Tale engine
 
-Studio games are the engine followed by data, and Export src gives you both to change. The engine keeps the player’s square in VA and VB, the room in VC and the item count in V9. Each room record is its map address, its object list address and 9 colour bytes. Each object is 8 bytes: type, x, y, sprite (255 = invisible) and 4 bytes that depend on the type. Animation uses two pointer tables per kind (`tiles`/`tiles2`, `sprites`/`sprites2`), swapped every 24 frames when `anim` is 1.
+Studio games are the engine followed by data, and Export src gives you both to change. The engine keeps the player’s square in VA and VB, the room in VC and the item count in V9; `kcount` holds a count per sprite for item kinds.
+
+| Bytes | Room record |
+| --- | --- |
+| 0 to 3 | DW map, DW objects |
+| 4 to 12 | The 3 colours, red, green, blue each |
+| 13, 14 | DW sounds: pitch and frames per object (0 frames = silent) |
+| 15 to 18 | Neighbours north, south, west, east (255 = none) |
+| 19, 20 | DW kinds: the sprite each lock or changing character counts (255 = any item) |
+| 21, 22 | DW alts: each character’s After dialogue (0 = none) |
+
+Each object is 8 bytes: type, x, y, sprite (255 = invisible) and 4 bytes that depend on the type; a character keeps its After items needed in byte 6. Animation swaps two pointer tables per kind (`tiles`/`tiles2`, `sprites`/`sprites2`) every 24 frames when `anim` is 1, and `title_tune` and `end_tune` point at note lists (or `no_tune`).
 
 ## Tips and troubleshooting
 
 | Problem | Cause and fix |
 | --- | --- |
 | A key or other item can’t be picked up | It’s set to Character, not Item. Check the corner badge says a yellow I. |
-| A gate opens too early | Items needed counts everything collected so far, in every room. Use the gate helper’s **Use N** button. |
+| A gate opens too early | Items needed counts everything collected so far, in every room. Use the gate helper’s **Use N** button, or set **Counts** to one kind of item. |
 | A gate never opens | Fewer items can be reached than it needs. The gate helper shows this in red. |
 | The player bounces straight back through an exit | The arrival square is on the other room’s exit. Arrive one square away from it. |
+| Walking off an edge does nothing | The gap lands on a wall or object in the next room, or no room is set for that edge. Look for an orange edge label. |
+| Walking off an edge does nothing, but the label is fine | An Exit object sits in the gap, so the exit takes over. Remove it if the edge should do the job. |
+| A character never says its After words | Its Items needed is more than can be collected, or Counts names a sprite no item uses. |
+| A tune doesn’t play | The note under the box names the word it can’t read. An exported player made before tunes existed needs exporting again. |
 | The player walks through a wall | That tile isn’t marked Solid on the Art tab. |
 | Something should just sit there doing nothing | Make it a Character with no dialogue: it blocks the way and says nothing. |
 | The game won’t build | The Game tab shows the reason, such as more than 64 items and locks. |
