@@ -7,6 +7,9 @@
 
 ![Language](https://img.shields.io/badge/language-QB64--PE-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+
+
 
 ## What Chipsy is
 
