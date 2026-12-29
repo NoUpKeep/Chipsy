@@ -1,6 +1,4 @@
 
-![enter image description here](https://raw.githubusercontent.com/NoUpKeep/Chipsy/refs/heads/main/chipsystudio.ico?token=GHSAT0AAAAAAERC3WSLIG5Y4S7OPRNPS7E42ZT4KVQ)
-
 # Chipsy User Guide
 
 29 Dec 2026 · @Colin
