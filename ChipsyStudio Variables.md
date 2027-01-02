@@ -1,6 +1,10 @@
 # ChipsyStudio Variables
 
-29 Dec 2026 · @Colin
+2 Jan 2027
+
+![Language](https://img.shields.io/badge/language-QB64--PE-blue)
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
 ChipsyStudio keeps all its working state in `DIM SHARED` globals at the top of chipsystudio.bas. The program starts with `DEFLNG A-Z`, so any variable shown without a type is a LONG (32-bit whole number). In QB64, true is -1 and false is 0.
 
