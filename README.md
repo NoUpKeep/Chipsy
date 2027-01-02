@@ -2,6 +2,10 @@
 
 2 Jan 2027
 
+![Language](https://img.shields.io/badge/language-QB64--PE-blue)
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+
 ## What Chipsy is
 
 Chipsy is a little fantasy console for Bitsy-style games: a 128 x 128 screen, three colours per room, 8 x 8 tiles and sprites, one-voice beeps with a little music chip and a built-in dialogue box. You make games for it in three QB64 PE programs.
