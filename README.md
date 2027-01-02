@@ -1,11 +1,6 @@
-
 # Chipsy User Guide
 
-29 Dec 2026 · @NoUpKeep
-
-![Language](https://img.shields.io/badge/language-QB64--PE-blue)
-![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+2 Jan 2027
 
 ## What Chipsy is
 
@@ -63,11 +58,12 @@ A room holds up to 24 objects, and a game up to 64 items and locks in all. Each 
 
 | Type | Badge | When the player walks into it | Settings |
 | --- | --- | --- | --- |
-| Character | blue C | Says its dialogue, or its After words once the player has enough items; it blocks the way. | Before and After dialogue, Items needed, Counts |
-| Item | yellow I | Picked up: the item count goes up by 1, then its message shows. | Message (optional) |
+| Character | blue C | Says its dialogue, or its After words once the player has enough items; it blocks the way. | Before and After dialogue, Items needed, Counts, Route |
+| Item | yellow I | Picked up: the item count goes up by 1, then its message shows. | Message (optional), Route |
 | Exit | green E | Takes the player to another room. | To room, arrive at x and y |
 | Lock | red L | Blocks the way until the player holds enough items, then vanishes for good. | Items needed, Counts, locked message |
 | Ending | pink E | Shows its dialogue, then the THE END text, then the game starts again. | Dialogue |
+| Guard | orange G | Catches the player: says its words, then sends them back to where they came into the room. It catches them by walking into them too. | What it says, Route |
 
 Every object also has a **Sound** (see Sounds below).
 
@@ -121,6 +117,25 @@ The gate helper follows edges as well as exits.
 
 A Character has two dialogues. **Before** is what it says at first; with no After words, it always says this. Click **After** to set **Items needed** and **Counts** (as on a gate) and write what it says once the player has them. While on Before, a green note shows when a character has After words.
 
+### Guards and routes
+
+Characters, Items and Guards can walk a **Route**, typed into the box under Sound. They walk it step by step, then go round again.
+
+| You type | Means |
+| --- | --- |
+| `U` `D` `L` `R` | One step up, down, left or right |
+| `W` | Wait for one step |
+| `R4`, `D2` | A number repeats the step: 4 right, 2 down (up to 60 steps in all) |
+
+So `R6 L6` patrols back and forth, and `R4 D2 L4 U2` walks a little square. When an object is selected, the map shows its route as dots from its starting square.
+
+- Movers stop for walls and other objects, waiting until the way is clear.
+- Characters and items never step onto the player. A moving item can still be picked up if the player catches it.
+- A **Guard** that walks into the player catches them, the same as the player walking into it. Its default sound is Buzz. A guard with no route just stands guard.
+- Only the room the player is in moves. Everything goes back to its starting square when the game restarts.
+- Keep it to 16 or fewer moving objects in a room. More than that and the movement slows down, though it doesn’t flicker.
+- The gate helper treats characters and guards with routes as stepping out of the way, and still counts moving items.
+
 ## ChipsyStudio: the Game tab, playing and saving
 
 The **Game** tab holds the words that frame your game, plus a quick health check.
@@ -141,7 +156,7 @@ Press **> Play** or F5 to play-test from the start. Arrows or WASD walk one squa
 | Export ROM | Ctrl+E | Saves the game as a .csy ROM for ChipsyPlayer or ChipsyForge. |
 | Export src |  | Saves the engine plus your game’s data as .c8y assembly, to study or change in ChipsyForge. |
 
-Older projects open as they were: nothing animated, default sounds, no edges, every gate counting any item, no After words and no tunes.
+Older projects open as they were: nothing animated, default sounds, no edges, every gate counting any item, no After words, no tunes and nothing moving.
 
 ### Tunes
 
@@ -156,6 +171,10 @@ The right of the Game tab holds a **Title tune**, which plays under the title, a
 | `E4/2`, `G4/4` | Half or quarter of a beat |
 
 For example: `C4 E4 G4 C5-2 R G4 C5-4`. Spaces or commas separate the notes, and each tune can have up to 64. **Tempo** sets how long a beat lasts, from 4 to 60 frames (60 frames is a second); 12 is the default.
+
+### Moving objects
+
+The **Movers** setting, under the tunes, sets how often guards and everything else with a route take a step: every 4 to 60 frames (60 frames is a second). The default of 15 is 4 steps a second.
 
 ## ChipsyPlayer: sharing your games
 
@@ -241,8 +260,13 @@ Studio games are the engine followed by data, and Export src gives you both to c
 | 15 to 18 | Neighbours north, south, west, east (255 = none) |
 | 19, 20 | DW kinds: the sprite each lock or changing character counts (255 = any item) |
 | 21, 22 | DW alts: each character’s After dialogue (0 = none) |
+| 23, 24 | DW routes: each object’s route (0 = stays put) |
 
-Each object is 8 bytes: type, x, y, sprite (255 = invisible) and 4 bytes that depend on the type; a character keeps its After items needed in byte 6. Animation swaps two pointer tables per kind (`tiles`/`tiles2`, `sprites`/`sprites2`) every 24 frames when `anim` is 1, and `title_tune` and `end_tune` point at note lists (or `no_tune`).
+Each object is 8 bytes: type (1 Character, 2 Item, 3 Exit, 4 Ending, 5 Lock, 6 Guard), x, y, sprite (255 = invisible) and 4 bytes that depend on the type; a character keeps its After items needed in byte 6. Objects that move rewrite their own x and y as they go.
+
+A route is its home x and y, the step it’s on, how many steps, then the steps (0 up, 1 down, 2 left, 3 right, 4 wait). Every `gspeed` frames, `move_all` takes each mover’s next step, then the room is redrawn the frame after. At the start, `reset_movers` puts everything back home, using `nrooms`. `entry` remembers where the player came into the room, for guards to send them back to.
+
+Animation swaps two pointer tables per kind (`tiles`/`tiles2`, `sprites`/`sprites2`) every 24 frames when `anim` is 1, and `title_tune` and `end_tune` point at note lists (or `no_tune`).
 
 ## Tips and troubleshooting
 
@@ -256,6 +280,9 @@ Each object is 8 bytes: type, x, y, sprite (255 = invisible) and 4 bytes that de
 | Walking off an edge does nothing, but the label is fine | An Exit object sits in the gap, so the exit takes over. Remove it if the edge should do the job. |
 | A character never says its After words | Its Items needed is more than can be collected, or Counts names a sprite no item uses. |
 | A tune doesn’t play | The note under the box names the word it can’t read. An exported player made before tunes existed needs exporting again. |
+| Something with a route doesn’t move | The note under Route names the part it can’t read, or a wall or object is in its way. It waits until the way is clear. |
+| A guard sends the player somewhere odd | It sends them back to where they came into the room: the start, an exit’s arrival square or an edge. |
+| Moving objects feel slow | More than 16 move in that room, or Movers on the Game tab is set high. |
 | The player walks through a wall | That tile isn’t marked Solid on the Art tab. |
 | Something should just sit there doing nothing | Make it a Character with no dialogue: it blocks the way and says nothing. |
 | The game won’t build | The Game tab shows the reason, such as more than 64 items and locks. |
