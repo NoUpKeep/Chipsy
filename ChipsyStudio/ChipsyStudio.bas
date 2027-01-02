@@ -17,6 +17,7 @@
 '
 '  Dialogue: type straight into the box. Enter starts a new line.
 ' ============================================================
+$exeicon './Chipsystudio.ico'
 $Resize:Off
 DefLng A-Z
 
@@ -25,7 +26,7 @@ Const MAXL = 8000
 Const BUDGET = 10000
 Const MAXR = 32, MAXO = 24
 Const TAB_ART = 0, TAB_ROOMS = 1, TAB_GAME = 2, TAB_PLAY = 3
-Const O_NPC = 1, O_ITEM = 2, O_EXIT = 3, O_END = 4, O_LOCK = 5
+Const O_NPC = 1, O_ITEM = 2, O_EXIT = 3, O_END = 4, O_LOCK = 5, O_GUARD = 6
 
 ' ---- Assembler (from ChipsyForge) ----
 Dim Shared srcL(1 To MAXL) As String, nLines
@@ -71,6 +72,8 @@ Dim Shared oE(MAXR - 1, MAXO - 1), sndName(9) As String, sndP(9), sndF(9)
 Dim Shared oK(MAXR - 1, MAXO - 1)
 ' oD2 = a character's "after" dialogue, said once the player has oA items (of kind oK)
 Dim Shared oD2(MAXR - 1, MAXO - 1) As String, npcSide
+' oR = a route for a character, item or guard (U D L R W, a number repeats); gSpeed = frames a step
+Dim Shared oRt(MAXR - 1, MAXO - 1) As String, gSpeed, rtStep(59), rtN
 Dim Shared projPath As String, dirty, flagsUsed, lastBuild As Double, lastOK
 
 ' ---- UI ----
@@ -78,9 +81,9 @@ Dim Shared gateR, gateO, gateN, gateReached, gateAt As Double
 Dim Shared curTab, selRoom, selObj, selTile, selSpr, artMode, roomTool, focus, palSel, lastType, lastNeed
 Dim Shared mx, my, mb1, mb2, click1, click2, wasB1, wasB2, wheel, claimed, paintVal
 Dim Shared toast As String, toastUntil As Double
-Dim Shared roomImg, typeName(5) As String
+Dim Shared roomImg, typeName(6) As String
 typeName(1) = "Character": typeName(2) = "Item": typeName(3) = "Exit"
-typeName(4) = "Ending": typeName(5) = "Lock"
+typeName(4) = "Ending": typeName(5) = "Lock": typeName(6) = "Guard"
 For snI = 0 To 9
     Read sndName(snI), sndP(snI), sndF(snI)
 Next
@@ -184,6 +187,14 @@ Data ";    VA, VB = player x, y (in tiles, 0-15)    VC = room number"
 Data ";    V9     = items collected                 VD, VE = target x, y"
 Data ";    V0-V8  = scratch"
 Data ";"
+Data ";  Moving objects: a character, item or guard can have a route"
+Data ";  (room record offset 23: DW routes, one DW per object, 0 = still)."
+Data ";  A route is: home x, home y, step number, length, then the"
+Data ";  steps (0 up, 1 down, 2 left, 3 right, 4 wait). Every 'gspeed'"
+Data ";  frames each one takes its next step, unless something is in the"
+Data ";  way. Guards that walk into the player catch them: they say their"
+Data ";  words and the player goes back to where they came into the room."
+Data ";"
 Data ";  Animation: every tile and sprite has two pointer tables,"
 Data ";  tiles/sprites (frame 1) and tiles2/sprites2 (frame 2). When"
 Data ";  the game has any animation ('anim' = 1), the engine swaps"
@@ -196,6 +207,7 @@ Data "O_ITEM   EQU 2          ; picked up: sprite, dialogue, flag number"
 Data "O_EXIT   EQU 3          ; walk onto: room, x, y"
 Data "O_END    EQU 4          ; walk onto: dialogue, then the game ends"
 Data "O_LOCK   EQU 5          ; blocks the way until you have N items"
+Data "O_GUARD  EQU 6          ; catches you: dialogue, then back to the room's way in"
 Data ""
 Data "start:"
 Data "        LD   V9, 0"
@@ -205,6 +217,8 @@ Data "        LD   V2, [I]            ; V0 = start room, V1 = x, V2 = y"
 Data "        LD   VC, V0"
 Data "        LD   VA, V1"
 Data "        LD   VB, V2"
+Data "        CALL set_entry"
+Data "        CALL reset_movers       ; everything that moves goes home"
 Data "        LD   V0, 0              ; start on frame 1"
 Data "        LD   I, frame"
 Data "        LD   [I], V0"
@@ -219,6 +233,15 @@ Data ""
 Data "; ---------------- main loop ----------------"
 Data "main:"
 Data "        VSYNC"
+Data "        LD   I, redraw          ; something moved last frame: draw it now"
+Data "        LD   V0, [I]"
+Data "        SNE  V0, 0"
+Data "        JP   no_redraw"
+Data "        LD   V0, 0"
+Data "        LD   [I], V0"
+Data "        CALL draw_room"
+Data "        JP   main"
+Data "no_redraw:"
 Data "        LD   I, anim            ; anything animated?"
 Data "        LD   V0, [I]"
 Data "        SNE  V0, 0"
@@ -237,6 +260,27 @@ Data "        CALL set_tabs"
 Data "        CALL draw_room"
 Data "        JP   main               ; one redraw per frame; keys wait a frame"
 Data "no_anim:"
+Data "        LD   I, mtimer          ; time for the moving objects to step?"
+Data "        LD   V0, [I]"
+Data "        SNE  V0, 0"
+Data "        JP   mv_go"
+Data "        ADD  V0, $FF"
+Data "        LD   [I], V0"
+Data "        JP   keys"
+Data "mv_go:  LD   I, gspeed"
+Data "        LD   V0, [I]"
+Data "        LD   I, mtimer"
+Data "        LD   [I], V0"
+Data "        CALL move_all           ; V0 = 1 if anything moved, 2 if a guard caught you"
+Data "        SNE  V0, 0"
+Data "        JP   keys"
+Data "        SNE  V0, 2"
+Data "        JP   caught             ; V8 = the guard"
+Data "        LD   V0, 1              ; draw it next frame, so moving and drawing"
+Data "        LD   I, redraw          ; never share a frame's time"
+Data "        LD   [I], V0"
+Data "        JP   main"
+Data "keys:"
 Data "        LD   V0, PRESS          ; buttons pressed since last time"
 Data "        LD   VD, VA"
 Data "        LD   VE, VB"
@@ -337,7 +381,11 @@ Data "        ADD  I, V0"
 Data "        LD   V0, [I]"
 Data "        SE   V0, 0"
 Data "        JP   oe_back"
-Data "        JP   step               ; move there and draw the new room"
+Data "        LD   VA, VD             ; move there and draw the new room"
+Data "        LD   VB, VE"
+Data "        CALL set_entry"
+Data "        CALL draw_room"
+Data "        JP   main"
 Data "oe_back:"
 Data "        LD   VC, V5"
 Data "        JP   main"
@@ -356,6 +404,22 @@ Data "        SNE  V0, O_END"
 Data "        JP   h_end"
 Data "        SNE  V0, O_LOCK"
 Data "        JP   h_lock"
+Data "        SNE  V0, O_GUARD"
+Data "        JP   caught"
+Data "        JP   main"
+Data ""
+Data "; A guard (V8) caught the player: its words, then back to the way in"
+Data "caught: CALL play_snd"
+Data "        CALL obj_addr"
+Data "        LD   V0, 4"
+Data "        ADD  I, V0"
+Data "        CALL say_ptr"
+Data "        LD   I, entry"
+Data "        LD   V2, [I]            ; V0 room, V1 x, V2 y"
+Data "        LD   VC, V0"
+Data "        LD   VA, V1"
+Data "        LD   VB, V2"
+Data "        CALL draw_room"
 Data "        JP   main"
 Data ""
 Data "h_npc:  CALL play_snd"
@@ -431,6 +495,7 @@ Data "h_exit: CALL play_snd           ; before VC changes: it's this room's soun
 Data "        LD   VC, V4             ; new room and position"
 Data "        LD   VA, V5"
 Data "        LD   VB, V6"
+Data "        CALL set_entry"
 Data "        CALL draw_room"
 Data "        JP   main"
 Data ""
@@ -700,6 +765,183 @@ Data "        LD   V0, [I]"
 Data "        LD   V8, V0"
 Data "        RET"
 Data ""
+Data "; ---------------- moving objects ----------------"
+Data "; remember where the player came into this room (for guards)"
+Data "set_entry:"
+Data "        LD   V0, VC"
+Data "        LD   V1, VA"
+Data "        LD   V2, VB"
+Data "        LD   I, entry"
+Data "        LD   [I], V2"
+Data "        RET"
+Data ""
+Data "; I = object V8's route; V2 = 0 if it has none"
+Data "route_ptr:"
+Data "        CALL room_ptr"
+Data "        LD   V0, 23"
+Data "        ADD  I, V0"
+Data "        LD   I, [I]             ; this room's route table"
+Data "        LD   V0, V8"
+Data "        SHR  V0"
+Data "        SHR  V0                 ; object number * 2"
+Data "        ADD  I, V0"
+Data "        LD   V1, [I]            ; V0 V1 = the route's address"
+Data "        LD   V2, V0"
+Data "        OR   V2, V1"
+Data "        LD   I, [I]"
+Data "        RET"
+Data ""
+Data "; every moving object in every room back home, at the start of its route"
+Data "reset_movers:"
+Data "        LD   V0, 0"
+Data "        LD   I, mtimer"
+Data "        LD   [I], V0"
+Data "        LD   I, nrooms"
+Data "        LD   V0, [I]"
+Data "        LD   V6, V0             ; rooms left"
+Data "        LD   V5, VC             ; keep the player's room"
+Data "        LD   VC, 0"
+Data "rm_room:"
+Data "        SNE  V6, 0"
+Data "        JP   rm_done"
+Data "        CALL obj_list"
+Data "        LD   V0, [I]"
+Data "        LD   V7, V0             ; objects left"
+Data "        LD   V8, 0"
+Data "rm_obj: SNE  V7, 0"
+Data "        JP   rm_next_room"
+Data "        CALL route_ptr"
+Data "        SNE  V2, 0"
+Data "        JP   rm_next"
+Data "        LD   V1, [I]            ; V0 home x, V1 home y"
+Data "        LD   V3, V0"
+Data "        LD   V4, V1"
+Data "        LD   V0, 2"
+Data "        ADD  I, V0"
+Data "        LD   V0, 0"
+Data "        LD   [I], V0            ; back to step 0"
+Data "        CALL obj_addr"
+Data "        LD   V0, 1"
+Data "        ADD  I, V0"
+Data "        LD   V0, V3"
+Data "        LD   V1, V4"
+Data "        LD   [I], V1            ; x, y = home"
+Data "rm_next:"
+Data "        ADD  V8, 8"
+Data "        ADD  V7, $FF"
+Data "        JP   rm_obj"
+Data "rm_next_room:"
+Data "        ADD  VC, 1"
+Data "        ADD  V6, $FF"
+Data "        JP   rm_room"
+Data "rm_done:"
+Data "        LD   VC, V5"
+Data "        RET"
+Data ""
+Data "; One step for everything moving in this room."
+Data "; V0 = 0 nothing moved, 1 something moved, 2 a guard caught the player (V8 = it)"
+Data "move_all:"
+Data "        LD   V0, 0"
+Data "        LD   I, mv_res"
+Data "        LD   [I], V0"
+Data "        CALL obj_list"
+Data "        LD   V0, [I]"
+Data "        LD   I, mv_n"
+Data "        LD   [I], V0            ; objects left"
+Data "        LD   V8, 0"
+Data "ma_loop:"
+Data "        LD   I, mv_n"
+Data "        LD   V0, [I]"
+Data "        SNE  V0, 0"
+Data "        JP   ma_done"
+Data "        ADD  V0, $FF"
+Data "        LD   [I], V0"
+Data "        CALL gone               ; picked up already?"
+Data "        SE   V0, 0"
+Data "        JP   ma_next"
+Data "        CALL route_ptr"
+Data "        SNE  V2, 0"
+Data "        JP   ma_next"
+Data "        LD   V3, [I]            ; V0 home x, V1 home y, V2 step, V3 length"
+Data "        LD   V4, V2             ; this step"
+Data "        ADD  V2, 1"
+Data "        SNE  V2, V3"
+Data "        LD   V2, 0              ; round again"
+Data "        LD   V0, 2"
+Data "        ADD  I, V0"
+Data "        LD   V0, V2"
+Data "        LD   [I], V0            ; next time, the next step"
+Data "        LD   V0, 2"
+Data "        ADD  I, V0"
+Data "        ADD  I, V4"
+Data "        LD   V0, [I]"
+Data "        LD   V6, V0             ; V6 = which way"
+Data "        SNE  V6, 4              ; wait"
+Data "        JP   ma_next"
+Data "        CALL obj_addr"
+Data "        LD   V3, [I]            ; V0 type, V1 x, V2 y"
+Data "        LD   V7, V0             ; V7 = type"
+Data "        LD   VD, V1"
+Data "        LD   VE, V2"
+Data "        SNE  V6, 0"
+Data "        ADD  VE, $FF"
+Data "        SNE  V6, 1"
+Data "        ADD  VE, 1"
+Data "        SNE  V6, 2"
+Data "        ADD  VD, $FF"
+Data "        SNE  V6, 3"
+Data "        ADD  VD, 1"
+Data "        LD   V1, 16             ; stay in the room"
+Data "        LD   V2, VD"
+Data "        SUB  V2, V1"
+Data "        SE   VF, 0"
+Data "        JP   ma_next"
+Data "        LD   V2, VE"
+Data "        SUB  V2, V1"
+Data "        SE   VF, 0"
+Data "        JP   ma_next"
+Data "        SE   VD, VA             ; walking into the player?"
+Data "        JP   ma_free"
+Data "        SE   VE, VB"
+Data "        JP   ma_free"
+Data "        SE   V7, O_GUARD"
+Data "        JP   ma_next            ; others wait for the player to move"
+Data "        LD   V0, 2              ; a guard: caught!"
+Data "        RET"
+Data "ma_free:"
+Data "        CALL tile_at            ; a wall?"
+Data "        LD   I, solid"
+Data "        ADD  I, V0"
+Data "        LD   V0, [I]"
+Data "        SE   V0, 0"
+Data "        JP   ma_next"
+Data "        LD   I, mv_i            ; another object? (find_obj uses V7 V8)"
+Data "        LD   V0, V8"
+Data "        LD   [I], V0"
+Data "        CALL find_obj"
+Data "        LD   V1, V8             ; V1 = what's there (255 = nothing)"
+Data "        LD   I, mv_i"
+Data "        LD   V0, [I]"
+Data "        LD   V8, V0             ; our object again"
+Data "        SE   V1, 255"
+Data "        JP   ma_next"
+Data "        CALL obj_addr           ; step"
+Data "        LD   V0, 1"
+Data "        ADD  I, V0"
+Data "        LD   V0, VD"
+Data "        LD   V1, VE"
+Data "        LD   [I], V1"
+Data "        LD   V0, 1"
+Data "        LD   I, mv_res"
+Data "        LD   [I], V0"
+Data "ma_next:"
+Data "        ADD  V8, 8"
+Data "        JP   ma_loop"
+Data "ma_done:"
+Data "        LD   I, mv_res"
+Data "        LD   V0, [I]"
+Data "        RET"
+Data ""
 Data "; point curtile/curspr at frame 1 or frame 2's tables"
 Data "set_tabs:"
 Data "        LD   I, frame"
@@ -743,6 +985,12 @@ Data "keep8:  DS   1"
 Data "frame:  DS   1                  ; 0 = frame 1, 4 = frame 2"
 Data "curtile: DS  2                  ; must be followed by curspr"
 Data "curspr: DS   2"
+Data "entry:  DS   3                  ; room, x, y where the player came in"
+Data "mtimer: DS   1                  ; frames until the next step"
+Data "mv_n:   DS   1"
+Data "mv_i:   DS   1"
+Data "mv_res: DS   1"
+Data "redraw: DS   1"
 Data "~END~"
 
 ' ---- The sample project: Lost Kitten ----
@@ -1567,6 +1815,8 @@ Function GetFocusText$
             If selObj >= 0 And selObj < nObj(selRoom) Then GetFocusText = oD2(selRoom, selObj) Else GetFocusText = ""
         Case 5: GetFocusText = gTune1
         Case 6: GetFocusText = gTune2
+        Case 7
+            If selObj >= 0 And selObj < nObj(selRoom) Then GetFocusText = oRt(selRoom, selObj) Else GetFocusText = ""
         Case Else: GetFocusText = ""
     End Select
 End Function
@@ -1581,6 +1831,8 @@ Sub SetFocusText (t As String)
             If selObj >= 0 And selObj < nObj(selRoom) Then oD2(selRoom, selObj) = t
         Case 5: gTune1 = t
         Case 6: gTune2 = t
+        Case 7
+            If selObj >= 0 And selObj < nObj(selRoom) Then oRt(selRoom, selObj) = t
     End Select
     dirty = -1
 End Sub
@@ -1929,7 +2181,7 @@ Sub DeleteObj (r, n)
     Dim i
     For i = n To nObj(r) - 2
         oT(r, i) = oT(r, i + 1): oX(r, i) = oX(r, i + 1): oY(r, i) = oY(r, i + 1): oS(r, i) = oS(r, i + 1)
-        oA(r, i) = oA(r, i + 1): oB(r, i) = oB(r, i + 1): oC(r, i) = oC(r, i + 1): oD(r, i) = oD(r, i + 1): oE(r, i) = oE(r, i + 1): oK(r, i) = oK(r, i + 1): oD2(r, i) = oD2(r, i + 1)
+        oA(r, i) = oA(r, i + 1): oB(r, i) = oB(r, i + 1): oC(r, i) = oC(r, i + 1): oD(r, i) = oD(r, i + 1): oE(r, i) = oE(r, i + 1): oK(r, i) = oK(r, i + 1): oD2(r, i) = oD2(r, i + 1): oRt(r, i) = oRt(r, i + 1)
     Next
     nObj(r) = nObj(r) - 1
     selObj = -1: focus = 0: dirty = -1
@@ -2053,12 +2305,31 @@ Sub RoomsTab
         End If
         ' type badge in the corner, so a wrong type stands out
         t = oT(selRoom, i)
-        If t >= 1 And t <= 5 Then
+        If t >= 1 And t <= 6 Then
             Line (x + cs - 11, y + cs - 17)-(x + cs - 1, y + cs - 1), _RGB32(20, 20, 28), BF
             Txt x + cs - 10, y + cs - 17, Left$(typeName(t), 1), TypeCol(t)
         End If
         If i = selObj Then Line (x - 1, y - 1)-(x + cs, y + cs), _RGB32(255, 255, 255), B
     Next
+    ' the selected object's route, walked from its home square
+    If selObj >= 0 And selObj < nObj(selRoom) Then
+        If Moves(selRoom, selObj) Then
+            cx = oX(selRoom, selObj): cy = oY(selRoom, selObj)
+            For i = 0 To rtN - 1
+                x = cx: y = cy
+                Select Case rtStep(i)
+                    Case 0: y = y - 1
+                    Case 1: y = y + 1
+                    Case 2: x = x - 1
+                    Case 3: x = x + 1
+                End Select
+                If x >= 0 And x <= 15 And y >= 0 And y <= 15 Then
+                    If tileSolid(rMap(selRoom, x, y)) = 0 Then cx = x: cy = y
+                End If
+                Line (gx + cx * cs + 12, gy + cy * cs + 12)-(gx + cx * cs + 19, gy + cy * cs + 19), _RGB32(120, 220, 255), BF
+            Next
+        End If
+    End If
     If startR = selRoom Then
         x = gx + startX * cs: y = gy + startY * cs
         Line (x, y)-(x + cs - 1, y + cs - 1), _RGB32(255, 210, 90), B , &HF0F0
@@ -2085,7 +2356,7 @@ Sub RoomsTab
                             If oA(selRoom, n) > 64 Then oA(selRoom, n) = 64
                             lastNeed = oA(selRoom, n)
                         End If
-                        oD(selRoom, n) = "": oE(selRoom, n) = 0: oK(selRoom, n) = 0: oD2(selRoom, n) = ""
+                        oD(selRoom, n) = "": oE(selRoom, n) = 0: oK(selRoom, n) = 0: oD2(selRoom, n) = "": oRt(selRoom, n) = ""
                         nObj(selRoom) = n + 1: selObj = n: dirty = -1
                     Else
                         Toastit "That's the limit of 24 objects in a room"
@@ -2173,7 +2444,7 @@ Sub PalettePanel
 End Sub
 
 Sub ObjectPanel
-    Dim px, py, o, t, s As String, pages, sp, sf, bh
+    Dim px, py, o, t, s As String, pages, sp, sf, bh, mv
     px = 690: py = 262
     Line (px - 8, py - 4)-(SW - 8, SH - 56), _RGB32(34, 34, 44), BF
     If selObj < 0 Or selObj >= nObj(selRoom) Then
@@ -2186,15 +2457,17 @@ Sub ObjectPanel
         Txt px, py + 140, "Exit       takes you to another room", _RGB32(170, 170, 185)
         Txt px, py + 158, "Lock       blocks the way until you have N items", _RGB32(170, 170, 185)
         Txt px, py + 176, "Ending     its dialogue, then THE END", _RGB32(170, 170, 185)
-        Txt px, py + 194, "New objects start as the last type you chose.", _RGB32(150, 150, 165)
-        Txt px, py + 212, "The letter in each object's corner is its type.", _RGB32(150, 150, 165)
-        Txt px, py + 240, "Objects in this room: " + Num(nObj(selRoom)) + " / 24", _RGB32(170, 170, 185)
-        Txt px, py + 258, "Items and locks in the game: " + Num(CountFlags) + " / 64", _RGB32(170, 170, 185)
+        Txt px, py + 194, "Guard      catches you: back to the room's way in", _RGB32(170, 170, 185)
+        Txt px, py + 212, "Characters, items and guards can walk a route.", _RGB32(150, 150, 165)
+        Txt px, py + 230, "New objects start as the last type you chose.", _RGB32(150, 150, 165)
+        Txt px, py + 248, "The letter in each object's corner is its type.", _RGB32(150, 150, 165)
+        Txt px, py + 276, "Objects in this room: " + Num(nObj(selRoom)) + " / 24", _RGB32(170, 170, 185)
+        Txt px, py + 294, "Items and locks in the game: " + Num(CountFlags) + " / 64", _RGB32(170, 170, 185)
         Exit Sub
     End If
     o = selObj
     Txt px, py + 4, typeName(oT(selRoom, o)) + " at" + Str$(oX(selRoom, o)) + "," + Str$(oY(selRoom, o)), _RGB32(240, 170, 60)
-    t = Spin(px, py + 30, "Type", oT(selRoom, o), 1, 5, typeName(oT(selRoom, o)))
+    t = Spin(px, py + 30, "Type", oT(selRoom, o), 1, 6, typeName(oT(selRoom, o)))
     If t <> oT(selRoom, o) Then
         oT(selRoom, o) = t: dirty = -1: lastType = t
         If t = O_LOCK Then
@@ -2221,6 +2494,23 @@ Sub ObjectPanel
     If t <> oE(selRoom, o) Then oE(selRoom, o) = t: dirty = -1: ObjSound selRoom, o, sp, sf: TestSound sp, sf
     If Btn(px + 330, py + 90, 70, 24, "Test", 0) Then ObjSound selRoom, o, sp, sf: TestSound sp, sf
     py = py + 126
+    ' a route to walk, for characters, items and guards
+    mv = 0
+    If oT(selRoom, o) = O_NPC Or oT(selRoom, o) = O_ITEM Or oT(selRoom, o) = O_GUARD Then
+        mv = 1
+        Txt px, py + 4, "Route", _RGB32(170, 170, 185)
+        TextBox px + 56, py, 504, 26, 7, oRt(selRoom, o)
+        ParseRoute oRt(selRoom, o), s
+        If s <> "" Then
+            Txt px, py + 32, "Can't read " + Chr$(34) + s + Chr$(34) + ": use U D L R W, e.g. R4 D2 L4 U2", _RGB32(255, 130, 120)
+        ElseIf rtN = 0 Then
+            Txt px, py + 32, "Stays put. A route like R4 D2 L4 U2 walks round and round.", _RGB32(150, 150, 165)
+        Else
+            Txt px, py + 32, Num(rtN) + " steps, then round again (dots on the map)", _RGB32(140, 220, 150)
+            If MoverCount(selRoom) > 16 Then Txt px + 360, py + 32, "Over 16 move: slower", _RGB32(255, 170, 90)
+        End If
+        py = py + 52
+    End If
     Select Case oT(selRoom, o)
         Case O_EXIT
             t = Spin(px, py, "To room", oA(selRoom, o), 0, nRooms - 1, Num(oA(selRoom, o)))
@@ -2268,6 +2558,10 @@ Sub ObjectPanel
                 Txt px, py, "Said when picked up (optional):", _RGB32(170, 170, 185)
             ElseIf oT(selRoom, o) = O_END Then
                 Txt px, py, "The ending's words:", _RGB32(170, 170, 185)
+            ElseIf oT(selRoom, o) = O_GUARD Then
+                Txt px, py, "Said when it catches you (then you go back to", _RGB32(170, 170, 185)
+                Txt px, py + 18, "where you came into this room):", _RGB32(170, 170, 185)
+                py = py + 18
             Else
                 ' a character: what it says before, and after you have enough items
                 If Btn(px, py - 4, 90, 24, "Before", npcSide = 0) Then npcSide = 0: focus = 0
@@ -2284,7 +2578,7 @@ Sub ObjectPanel
                     End If
                     py = py + 90
                     Txt px, py, "Said once the player has them (empty = never changes):", _RGB32(170, 170, 185)
-                    bh = 96
+                    bh = 96 - mv * 30
                 Else
                     If oD2(selRoom, o) <> "" Then
                         Txt px + 196, py, "Changes after" + Str$(oA(selRoom, o)) + " item(s)", _RGB32(140, 220, 150)
@@ -2293,7 +2587,8 @@ Sub ObjectPanel
                     If oD2(selRoom, o) = "" Then Txt px, py, "Dialogue:", _RGB32(170, 170, 185) Else Txt px, py, "Said before the player has them:", _RGB32(170, 170, 185)
                 End If
             End If
-            If bh = 0 Then bh = 150
+            If bh = 0 Then bh = 150 - mv * 40
+            If oT(selRoom, o) = O_GUARD Then bh = bh - 18
             If oT(selRoom, o) = O_NPC And npcSide = 1 Then
                 TextBox px, py + 20, 560, bh, 4, oD2(selRoom, o)
                 pages = DialoguePages(oD2(selRoom, o))
@@ -2316,6 +2611,7 @@ Sub ObjSound (r, o, p, f)
         Select Case oT(r, o)
             Case O_ITEM: e = 2
             Case O_LOCK: e = 6
+            Case O_GUARD: e = 8
             Case O_EXIT: p = 30: f = 3: Exit Sub
             Case Else: e = 1
         End Select
@@ -2361,7 +2657,9 @@ Function EdgeCheck (r, d)
             gaps = gaps + 1
             blocked = tileSolid(rMap(k, ax, ay))
             For i = 0 To nObj(k) - 1
-                If oX(k, i) = ax And oY(k, i) = ay And oT(k, i) <> O_ITEM And oT(k, i) <> O_LOCK Then blocked = 1
+                If oX(k, i) = ax And oY(k, i) = ay And oT(k, i) <> O_ITEM And oT(k, i) <> O_LOCK Then
+                    If Not Moves(k, i) Then blocked = 1
+                End If
             Next
             If blocked = 0 Then Exit Function
         End If
@@ -2400,6 +2698,55 @@ Sub SetEdge (d, v)
     End If
 End Sub
 
+' Read a route into rtStep(0..rtN-1): 0 up, 1 down, 2 left, 3 right, 4 wait.
+' U D L R W, a number after a letter repeats it (R4 = 4 steps right);
+' spaces and commas are ignored. bad = the first part that isn't a step.
+Sub ParseRoute (rt As String, bad As String)
+    Dim i, j, ch As String, digs As String, n, k, u As String
+    rtN = 0: bad = ""
+    u = UCase$(rt)
+    i = 1
+    Do While i <= Len(u)
+        ch = Mid$(u, i, 1)
+        If ch = " " Or ch = "," Or ch = "|" Then
+            i = i + 1
+        ElseIf InStr("UDLRW", ch) = 0 Then
+            bad = ch: Exit Sub
+        Else
+            j = i + 1: digs = ""
+            Do While j <= Len(u)
+                If InStr("0123456789", Mid$(u, j, 1)) = 0 Then Exit Do
+                digs = digs + Mid$(u, j, 1): j = j + 1
+            Loop
+            If digs = "" Then n = 1 Else n = Val(digs)
+            If n < 1 Or n > 60 Then bad = Mid$(u, i, j - i): Exit Sub
+            For k = 1 To n
+                If rtN < 60 Then rtStep(rtN) = InStr("UDLRW", ch) - 1: rtN = rtN + 1
+            Next
+            i = j
+        End If
+    Loop
+End Sub
+
+' Does object o in room r walk a route? (characters, items and guards)
+Function Moves (r, o)
+    Dim bad As String
+    Moves = 0
+    If oT(r, o) <> O_NPC And oT(r, o) <> O_ITEM And oT(r, o) <> O_GUARD Then Exit Function
+    If oRt(r, o) = "" Then Exit Function
+    ParseRoute oRt(r, o), bad
+    If rtN > 0 Then Moves = -1
+End Function
+
+' How many objects in room r move
+Function MoverCount (r)
+    Dim o, n
+    For o = 0 To nObj(r) - 1
+        If Moves(r, o) Then n = n + 1
+    Next
+    MoverCount = n
+End Function
+
 ' Badge colour for each object type
 Function TypeCol~& (t)
     Select Case t
@@ -2407,6 +2754,7 @@ Function TypeCol~& (t)
         Case O_ITEM: TypeCol = _RGB32(255, 215, 80)
         Case O_EXIT: TypeCol = _RGB32(130, 230, 140)
         Case O_END: TypeCol = _RGB32(230, 140, 230)
+        Case O_GUARD: TypeCol = _RGB32(255, 160, 40)
         Case Else: TypeCol = _RGB32(255, 120, 100)
     End Select
 End Function
@@ -2418,7 +2766,10 @@ End Function
 ' walk up to the lock at all.
 Function ItemsBefore (lr, lo)
     Dim gone(MAXR - 1, MAXO - 1), seen(15, 15), sx(255), sy(255), sp
-    Dim er(767), ex(767), ey(767), ne, e, changed, items, r, x, y, d, nx, ny, o, i, k, found, ax, ay, kc(31), have
+    Dim er(767), ex(767), ey(767), ne, e, changed, items, r, x, y, d, nx, ny, o, i, k, found, ax, ay, kc(31), have, mvF(MAXR - 1, MAXO - 1)
+    For r = 0 To nRooms - 1
+        For i = 0 To nObj(r) - 1: mvF(r, i) = Moves(r, i): Next
+    Next
     items = 0: gateReached = 0
     ne = 1: er(0) = startR: ex(0) = startX: ey(0) = startY
     Do
@@ -2451,7 +2802,7 @@ Function ItemsBefore (lr, lo)
                             End Select
                             o = -1
                             For i = 0 To nObj(k) - 1
-                                If oX(k, i) = ax And oY(k, i) = ay And gone(k, i) = 0 Then o = i: Exit For
+                                If oX(k, i) = ax And oY(k, i) = ay And gone(k, i) = 0 And mvF(k, i) = 0 Then o = i: Exit For
                             Next
                             If o < 0 And tileSolid(rMap(k, ax, ay)) = 0 Then
                                 found = 0
@@ -2468,7 +2819,10 @@ Function ItemsBefore (lr, lo)
                     ' the first live object on that square, as the engine finds it
                     o = -1
                     For i = 0 To nObj(r) - 1
-                        If oX(r, i) = nx And oY(r, i) = ny And gone(r, i) = 0 Then o = i: Exit For
+                        If oX(r, i) = nx And oY(r, i) = ny And gone(r, i) = 0 Then
+                            ' something walking a route moves out of the way (items still get picked up)
+                            If oT(r, i) = O_ITEM Or mvF(r, i) = 0 Then o = i: Exit For
+                        End If
                     Next
                     If o >= 0 Then
                         Select Case oT(r, o)
@@ -2591,6 +2945,12 @@ Sub GameTab
     Txt 790, y + 76, "R = a rest.  -2 = 2 beats, /2 = half a beat.", _RGB32(170, 170, 185)
     Txt 790, y + 94, "Example: C4 E4 G4 C5-2 R G4 C5-4", _RGB32(170, 170, 185)
     Txt 790, y + 112, "Up to 64 notes each.", _RGB32(170, 170, 185)
+    y = y + 150
+    Txt 790, y, "Moving objects", _RGB32(240, 170, 60)
+    t = Spin(790, y + 24, "Movers", gSpeed, 4, 60, Num(gSpeed) + " frames a step")
+    If t <> gSpeed Then gSpeed = t: dirty = -1
+    Txt 790, y + 60, "Guards, and anything with a route, take a step", _RGB32(170, 170, 185)
+    Txt 790, y + 78, "this often (60 frames = 1 second).", _RGB32(170, 170, 185)
 End Sub
 
 ' A tune's text box, a status line and a Play button
@@ -2757,6 +3117,8 @@ Sub GenSource
     te = gEnd
     If te = "" Then te = "THE END"
     AddSrc "the_end:    DB   " + Q(te) + ", 0"
+    AddSrc "gspeed:     DB   " + Num(gSpeed)
+    AddSrc "nrooms:     DB   " + Num(nRooms)
     For i = 0 To nRooms - 1 Step 8
         If i = 0 Then s = "rooms:      DW   " Else s = "            DW   "
         last = i + 7
@@ -2782,6 +3144,7 @@ Sub GenSource
         AddSrc s
         AddSrc "            DW   kind" + Num(r)
         AddSrc "            DW   alt" + Num(r)
+        AddSrc "            DW   rt" + Num(r)
         AddSrc "objs" + Num(r) + ":      DB   " + Num(nObj(r))
         For o = 0 To nObj(r) - 1
             t = oT(r, o)
@@ -2833,6 +3196,22 @@ Sub GenSource
         For o = 0 To nObj(r) - 1
             If oT(r, o) = O_NPC And oD2(r, o) <> "" Then
                 AddSrc "dlgb" + Num(r) + "_" + Num(o) + ":    DB   " + Q(oD2(r, o)) + ", 0"
+            End If
+        Next
+        ' routes: each moving object's home, step number, length and steps
+        s = "rt" + Num(r) + ":        DW   "
+        If nObj(r) = 0 Then s = s + "0"
+        For o = 0 To nObj(r) - 1
+            If o > 0 Then s = s + ", "
+            If Moves(r, o) Then s = s + "rt" + Num(r) + "_" + Num(o) Else s = s + "0"
+        Next
+        AddSrc s
+        For o = 0 To nObj(r) - 1
+            If Moves(r, o) Then
+                ParseRoute oRt(r, o), dl
+                s = "rt" + Num(r) + "_" + Num(o) + ":      DB   " + Num(oX(r, o)) + ", " + Num(oY(r, o)) + ", 0, " + Num(rtN)
+                For i = 0 To rtN - 1: s = s + ", " + Num(rtStep(i)): Next
+                AddSrc s
             End If
         Next
         For o = 0 To nObj(r) - 1
@@ -3053,7 +3432,7 @@ End Sub
 ' ============================================================
 Sub NewProject
     Dim t, r
-    gTune1 = "": gTune2 = "": gTempo = 12
+    gTune1 = "": gTune2 = "": gTempo = 12: gSpeed = 15
     For t = 0 To 31
         For r = 0 To 7: tileB(t, r) = 0: sprB(t, r) = 0: tileB2(t, r) = 0: sprB2(t, r) = 0: Next
         tileSolid(t) = 0: tileAn(t) = 0: sprAn(t) = 0
@@ -3105,13 +3484,16 @@ Function ParseProject
     s = NextLine: gEnd = Mid$(s, 8)
     gTune1 = "": gTune2 = "": gTempo = 12
     s = NextLine
-    Do While Left$(s, 6) = "TUNE1 " Or Left$(s, 6) = "TUNE2 " Or Left$(s, 6) = "TEMPO "
+    gSpeed = 15
+    Do While Left$(s, 6) = "TUNE1 " Or Left$(s, 6) = "TUNE2 " Or Left$(s, 6) = "TEMPO " Or Left$(s, 6) = "MOVER "
+        If Left$(s, 6) = "MOVER " Then gSpeed = Val(Mid$(s, 7))
         If Left$(s, 6) = "TUNE1 " Then gTune1 = Mid$(s, 7)
         If Left$(s, 6) = "TUNE2 " Then gTune2 = Mid$(s, 7)
         If Left$(s, 6) = "TEMPO " Then gTempo = Val(Mid$(s, 7))
         s = NextLine
     Loop
     If gTempo < 4 Or gTempo > 60 Then gTempo = 12
+    If gSpeed < 4 Or gSpeed > 60 Then gSpeed = 15
     startR = Val(Fld(s, 2)): startX = Val(Fld(s, 3)): startY = Val(Fld(s, 4))
     For t = 0 To 31
         For r = 0 To 7: tileB(t, r) = 0: tileB2(t, r) = 0: sprB2(t, r) = 0: Next
@@ -3176,6 +3558,10 @@ Function ParseProject
             If projAt < projCount Then
                 If Left$(projLine(projAt + 1), 5) = "DLG2 " Then s = NextLine: oD2(r, i) = Mid$(s, 6)
             End If
+            oRt(r, i) = ""
+            If projAt < projCount Then
+                If Left$(projLine(projAt + 1), 6) = "ROUTE " Then s = NextLine: oRt(r, i) = Mid$(s, 7)
+            End If
         Next
     Next
     selRoom = 0: selObj = -1: focus = 0
@@ -3228,6 +3614,7 @@ Sub SaveProject
     If gTune1 <> "" Then Print #fh, "TUNE1 " + gTune1
     If gTune2 <> "" Then Print #fh, "TUNE2 " + gTune2
     If gTempo <> 12 Then Print #fh, "TEMPO " + Num(gTempo)
+    If gSpeed <> 15 Then Print #fh, "MOVER " + Num(gSpeed)
     Print #fh, "START " + Num(startR) + " " + Num(startX) + " " + Num(startY)
     For t = 1 To 31
         s = "TILE " + Num(t) + " " + Num(tileSolid(t)) + " "
@@ -3271,6 +3658,7 @@ Sub SaveProject
             Print #fh, s
             Print #fh, "DLG " + oD(r, i)
             If oD2(r, i) <> "" Then Print #fh, "DLG2 " + oD2(r, i)
+            If oRt(r, i) <> "" Then Print #fh, "ROUTE " + oRt(r, i)
         Next
     Next
     Print #fh, "END"
@@ -4074,5 +4462,5 @@ Sub MusicTick
         End If
     End If
     musLeft = musLeft - 1
-END SUB
+End Sub
 
